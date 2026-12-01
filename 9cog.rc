@@ -2,22 +2,35 @@
 # Source this file in your .rcrc to enable AI filesystem commands.
 #
 # Prerequisites:
-#   - aifs server running (from go9p/cmd/aifs)
-#   - /ai mounted via 9P: mount -t 9p localhost:5641 /ai
+#   - aichat --serve running (the LLM backend)
+#   - aifs server running (from 9cog/9fs9rc: go run ./framework/cmd/aifs)
+#   - /ai mounted via 9P:
+#       mount -t 9p -o trans=tcp,port=5641,version=9p2000,uname=$USER 127.0.0.1 /ai
 
 if(~ $NINEP_AI '')
     NINEP_AI=/ai
+
+# Each shell gets its own session: opening sessions/clone allocates one and
+# reading it returns the ID, which is cached in $aisession.
+fn aisession {
+    if(~ $#aisession 0 || ! test -d $NINEP_AI/sessions/$aisession)
+        aisession=`{cat $NINEP_AI/sessions/clone}
+    if(~ $#aisession 0) {
+        echo 'ai: cannot create a session; is '^$NINEP_AI^' mounted?' >[1=2]
+        return 1
+    }
+    echo 'pwd='^`{pwd} > $NINEP_AI/sessions/$aisession/context
+}
 
 fn ai {
     if(~ $#* 0) {
         echo 'usage: ai <query>' >[1=2]
         return 1
     }
-    if(! test -f $NINEP_AI/sessions/$pid/ctl) {
-        echo $user > $NINEP_AI/sessions/new/ctl
-    }
-    echo $"* > $NINEP_AI/sessions/$pid/ctl
-    cat $NINEP_AI/sessions/$pid/history | tail -1
+    aisession || return 1
+    # The write blocks until the model has answered and fails if it could not.
+    echo $"* > $NINEP_AI/sessions/$aisession/ctl || return 1
+    cat $NINEP_AI/sessions/$aisession/ctl
 }
 
 fn aichat {
@@ -25,8 +38,9 @@ fn aichat {
         echo 'usage: aichat <message>' >[1=2]
         return 1
     }
-    echo $"* > $NINEP_AI/sessions/$pid/ctl
-    cat $NINEP_AI/sessions/$pid/history
+    aisession || return 1
+    echo $"* > $NINEP_AI/sessions/$aisession/ctl || return 1
+    cat $NINEP_AI/sessions/$aisession/history
 }
 
 fn know {
@@ -34,7 +48,7 @@ fn know {
         cat $NINEP_AI/knowledge/stats
         return
     }
-    echo $"* > $NINEP_AI/knowledge/query
+    echo $"* > $NINEP_AI/knowledge/query || return 1
     cat $NINEP_AI/knowledge/query
 }
 
@@ -43,10 +57,8 @@ fn model {
         echo 'active: ' ^ `{cat $NINEP_AI/models/active}
         echo ''
         cat $NINEP_AI/models/list
-    }
-    if not {
-        echo $1 > $NINEP_AI/models/active
-        echo 'switched to: ' ^ $1
+    } else {
+        echo $1 > $NINEP_AI/models/active && echo 'switched to: ' ^ $1
     }
 }
 
@@ -59,10 +71,11 @@ fn topo {
     case cells
         cat $NINEP_AI/topology/cells
     case phase
-        if(~ $#* 1)
+        if(~ $#* 1) {
             cat $NINEP_AI/topology/lifecycle
-        if not
+        } else {
             echo $2 > $NINEP_AI/topology/lifecycle
+        }
     case *
         cat $NINEP_AI/topology/lifecycle
     }
@@ -79,7 +92,7 @@ fn features {
 fn sessions {
     switch($1) {
     case list
-        cat $NINEP_AI/sessions/
+        ls $NINEP_AI/sessions/
     case show
         if(~ $#* 1) { echo 'usage: sessions show <id>' >[1=2]; return 1 }
         cat $NINEP_AI/sessions/$2/meta

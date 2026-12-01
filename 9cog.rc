@@ -2,22 +2,36 @@
 # Source this file in your .rcrc to enable AI filesystem commands.
 #
 # Prerequisites:
-#   - aifs server running (from go9p/cmd/aifs)
-#   - /ai mounted via 9P: mount -t 9p localhost:5641 /ai
+#   - aichat --serve running (the LLM backend)
+#   - aifs server running (from 9cog/9fs9rc: go run ./framework/cmd/aifs)
+#   - /ai mounted via 9P:
+#       mount -t 9p -o trans=tcp,port=5641,version=9p2000,uname=$USER 127.0.0.1 /ai
 
 if(~ $NINEP_AI '')
     NINEP_AI=/ai
+
+# Each shell gets its own session: opening sessions/clone allocates one and
+# reading it returns the ID, which is cached in $aisession.
+fn aisession {
+    if(~ $#aisession 0 || ! test -d $NINEP_AI/sessions/$aisession)
+        aisession=`{cat $NINEP_AI/sessions/clone}
+    if(~ $#aisession 0) {
+        echo 'ai: cannot create a session; is '^$NINEP_AI^' mounted?' >[1=2]
+        return 1
+    }
+    echo 'pwd='^`{pwd} > $NINEP_AI/sessions/$aisession/context
+}
 
 fn ai {
     if(~ $#* 0) {
         echo 'usage: ai <query>' >[1=2]
         return 1
     }
-    if(! test -f $NINEP_AI/sessions/$pid/ctl) {
-        echo $user > $NINEP_AI/sessions/new/ctl
-    }
-    echo $"* > $NINEP_AI/sessions/$pid/ctl
-    cat $NINEP_AI/sessions/$pid/history | tail -1
+    aisession || return 1
+    # Writing to stream returns at once; reading it then prints the answer
+    # as the model produces it, and fails if the answer could not be completed.
+    echo $"* > $NINEP_AI/sessions/$aisession/stream || return 1
+    cat $NINEP_AI/sessions/$aisession/stream
 }
 
 fn aichat {
@@ -25,8 +39,9 @@ fn aichat {
         echo 'usage: aichat <message>' >[1=2]
         return 1
     }
-    echo $"* > $NINEP_AI/sessions/$pid/ctl
-    cat $NINEP_AI/sessions/$pid/history
+    aisession || return 1
+    echo $"* > $NINEP_AI/sessions/$aisession/ctl || return 1
+    cat $NINEP_AI/sessions/$aisession/history
 }
 
 fn know {
@@ -34,8 +49,50 @@ fn know {
         cat $NINEP_AI/knowledge/stats
         return
     }
-    echo $"* > $NINEP_AI/knowledge/query
+    echo $"* > $NINEP_AI/knowledge/query || return 1
     cat $NINEP_AI/knowledge/query
+}
+
+# learn 'node ConceptNode Cat' | learn 'link InheritanceLink 1 2' | learn infer
+fn learn {
+    if(~ $#* 0) {
+        cat $NINEP_AI/knowledge/ctl
+        return
+    }
+    echo $"* > $NINEP_AI/knowledge/ctl
+}
+
+# One-shot answer with no session.
+fn complete {
+    if(~ $#* 0) {
+        echo 'usage: complete <prompt>' >[1=2]
+        return 1
+    }
+    echo $"* > $NINEP_AI/complete || return 1
+    cat $NINEP_AI/complete
+}
+
+# rag add <name> <file> | rag ask <question> | rag search <text> | rag rm <name> | rag
+fn rag {
+    switch($1) {
+    case add
+        if(! ~ $#* 3) { echo 'usage: rag add <name> <file>' >[1=2]; return 1 }
+        # The document is indexed when the file is closed; add then reports.
+        {echo $2; cat $3} > $NINEP_AI/rag/add
+        cat $NINEP_AI/rag/add
+    case ask
+        shift
+        echo $"* > $NINEP_AI/rag/query || return 1
+        cat $NINEP_AI/rag/query
+    case search
+        shift
+        echo $"* > $NINEP_AI/rag/search || return 1
+        cat $NINEP_AI/rag/search
+    case rm
+        echo remove $2 > $NINEP_AI/rag/ctl
+    case *
+        cat $NINEP_AI/rag/docs
+    }
 }
 
 fn model {
@@ -43,10 +100,8 @@ fn model {
         echo 'active: ' ^ `{cat $NINEP_AI/models/active}
         echo ''
         cat $NINEP_AI/models/list
-    }
-    if not {
-        echo $1 > $NINEP_AI/models/active
-        echo 'switched to: ' ^ $1
+    } else {
+        echo $1 > $NINEP_AI/models/active && echo 'switched to: ' ^ $1
     }
 }
 
@@ -59,10 +114,24 @@ fn topo {
     case cells
         cat $NINEP_AI/topology/cells
     case phase
-        if(~ $#* 1)
+        if(~ $#* 1) {
             cat $NINEP_AI/topology/lifecycle
-        if not
+        } else {
             echo $2 > $NINEP_AI/topology/lifecycle
+        }
+    case name
+        # topo name vertex|cell <id> <label...>
+        shift
+        echo name $* > $NINEP_AI/topology/ctl
+    case weight
+        # topo weight <from> <to> <value>
+        echo weight $2 $3 $4 > $NINEP_AI/topology/ctl
+    case json
+        cat $NINEP_AI/topology/json
+    case import
+        # topo import <file>: apply a topology document; the result is printed
+        cat $2 > $NINEP_AI/topology/import
+        cat $NINEP_AI/topology/import
     case *
         cat $NINEP_AI/topology/lifecycle
     }
@@ -79,7 +148,7 @@ fn features {
 fn sessions {
     switch($1) {
     case list
-        cat $NINEP_AI/sessions/
+        ls $NINEP_AI/sessions/
     case show
         if(~ $#* 1) { echo 'usage: sessions show <id>' >[1=2]; return 1 }
         cat $NINEP_AI/sessions/$2/meta
@@ -106,6 +175,9 @@ fn 9cog {
         echo 'commands:'
         echo '  ai <query>         Chat with AI'
         echo '  know [pattern]     Query knowledge graph'
+        echo '  learn <command>    Add to the knowledge graph, or infer'
+        echo '  complete <prompt>  One-shot answer, no session'
+        echo '  rag <cmd>          Index documents and ask about them'
         echo '  model [name]       List/switch models'
         echo '  topo [sub]         Topology info'
         echo '  features           List AI features'

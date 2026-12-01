@@ -119,6 +119,19 @@ fn topo {
         } else {
             echo $2 > $NINEP_AI/topology/lifecycle
         }
+    case name
+        # topo name vertex|cell <id> <label...>
+        shift
+        echo name $* > $NINEP_AI/topology/ctl
+    case weight
+        # topo weight <from> <to> <value>
+        echo weight $2 $3 $4 > $NINEP_AI/topology/ctl
+    case json
+        cat $NINEP_AI/topology/json
+    case import
+        # topo import <file>: apply a topology document; the result is printed
+        cat $2 > $NINEP_AI/topology/import
+        cat $NINEP_AI/topology/import
     case *
         cat $NINEP_AI/topology/lifecycle
     }

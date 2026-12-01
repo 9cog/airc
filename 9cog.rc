@@ -28,9 +28,10 @@ fn ai {
         return 1
     }
     aisession || return 1
-    # The write blocks until the model has answered and fails if it could not.
-    echo $"* > $NINEP_AI/sessions/$aisession/ctl || return 1
-    cat $NINEP_AI/sessions/$aisession/ctl
+    # Writing to stream returns at once; reading it then prints the answer
+    # as the model produces it, and fails if the answer could not be completed.
+    echo $"* > $NINEP_AI/sessions/$aisession/stream || return 1
+    cat $NINEP_AI/sessions/$aisession/stream
 }
 
 fn aichat {

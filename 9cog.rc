@@ -53,6 +53,48 @@ fn know {
     cat $NINEP_AI/knowledge/query
 }
 
+# learn 'node ConceptNode Cat' | learn 'link InheritanceLink 1 2' | learn infer
+fn learn {
+    if(~ $#* 0) {
+        cat $NINEP_AI/knowledge/ctl
+        return
+    }
+    echo $"* > $NINEP_AI/knowledge/ctl
+}
+
+# One-shot answer with no session.
+fn complete {
+    if(~ $#* 0) {
+        echo 'usage: complete <prompt>' >[1=2]
+        return 1
+    }
+    echo $"* > $NINEP_AI/complete || return 1
+    cat $NINEP_AI/complete
+}
+
+# rag add <name> <file> | rag ask <question> | rag search <text> | rag rm <name> | rag
+fn rag {
+    switch($1) {
+    case add
+        if(! ~ $#* 3) { echo 'usage: rag add <name> <file>' >[1=2]; return 1 }
+        # The document is indexed when the file is closed; add then reports.
+        {echo $2; cat $3} > $NINEP_AI/rag/add
+        cat $NINEP_AI/rag/add
+    case ask
+        shift
+        echo $"* > $NINEP_AI/rag/query || return 1
+        cat $NINEP_AI/rag/query
+    case search
+        shift
+        echo $"* > $NINEP_AI/rag/search || return 1
+        cat $NINEP_AI/rag/search
+    case rm
+        echo remove $2 > $NINEP_AI/rag/ctl
+    case *
+        cat $NINEP_AI/rag/docs
+    }
+}
+
 fn model {
     if(~ $#* 0) {
         echo 'active: ' ^ `{cat $NINEP_AI/models/active}
@@ -120,6 +162,9 @@ fn 9cog {
         echo 'commands:'
         echo '  ai <query>         Chat with AI'
         echo '  know [pattern]     Query knowledge graph'
+        echo '  learn <command>    Add to the knowledge graph, or infer'
+        echo '  complete <prompt>  One-shot answer, no session'
+        echo '  rag <cmd>          Index documents and ask about them'
         echo '  model [name]       List/switch models'
         echo '  topo [sub]         Topology info'
         echo '  features           List AI features'
